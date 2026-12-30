@@ -3183,7 +3183,7 @@ bool CanBoardPassengerBus(const Vehicle &vehicle, const PassengerTicket &plan, C
 	bool first = true;
 	for (uint i = 1; i < vehicle.GetNumOrders(); ++i) {
 		const Order *order = vehicle.GetOrder((vehicle.cur_real_order_index + i) % vehicle.GetNumOrders());
-		if (IsPassengerAdministrativeOrder(*order) || order->IsType(OT_GOTO_WAYPOINT) || IsPassengerThroughDepot(*order, false)) continue;
+		if (IsPassengerAdministrativeOrder(*order) || order->IsType(OT_GOTO_WAYPOINT) || order->IsType(OT_IMPLICIT) || IsPassengerThroughDepot(*order, false)) continue;
 		if (!order->IsType(OT_GOTO_STATION) && !order->IsExternalTripOrder()) break;
 		const auto stop = PassengerStop(*order);
 		if (stop == StationID::Invalid()) { if (order->IsExternalTripOrder()) break; continue; }

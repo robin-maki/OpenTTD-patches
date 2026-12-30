@@ -265,6 +265,71 @@ TEST_CASE_METHOD(ScheduleGroupFixture, "Passenger loading - planned bus transfer
 	}
 }
 
+TEST_CASE_METHOD(ScheduleGroupFixture, "Passenger loading - planned bus transfer skips implicit stops on the route")
+{
+	SetupCargoForClimate(LandscapeType::Temperate);
+	const CargoType pax = GetCargoTypeByLabel(CT_PASSENGERS);
+	REQUIRE(pax != INVALID_CARGO);
+	AutoRestoreBackup tickets(_settings_game.linkgraph.passenger_ticketing, true);
+	AutoRestoreBackup distribution(_settings_game.linkgraph.distribution_per_cargo[pax], DistributionType::Symmetric);
+	AutoRestoreBackup fares(_settings_game.linkgraph.passenger_through_fares, false);
+	AllocateMap(64, 64);
+	auto cleanup = scope_guard([] {
+		PassengerServices::ClearTickTimetable();
+		_vehicle_pool.CleanPool();
+		_station_pool.CleanPool();
+		_cargopacket_pool.CleanPool();
+		DeallocateMap();
+	});
+	Station *station = Station::Create(TileXY(10, 10));
+	station->facilities.Set(StationFacility::BusStop);
+	station->owner = owner;
+	const StationID unplanned = Station::Create(TileXY(12, 10))->index;
+	const StationID to = Station::Create(TileXY(15, 10))->index;
+	const StationID destination = Station::Create(TileXY(20, 10))->index;
+	/* The bus stopped at an unplanned stop, which the vehicle records as an implicit order. */
+	OrderList *plan = Create("Bus with implicit stop", OrderListID::Invalid(), false);
+	Order first;
+	first.MakeGoToStation(station->index);
+	plan->GetOrderVector().push_back(first);
+	Order implicit;
+	implicit.MakeImplicit(unplanned);
+	plan->GetOrderVector().push_back(implicit);
+	Order last;
+	last.MakeGoToStation(to);
+	plan->GetOrderVector().push_back(last);
+	plan->RecalculateDerivedCounters();
+	RoadVehicle *bus = RoadVehicle::Create();
+	bus->SetFrontEngine();
+	bus->owner = owner;
+	bus->orders = plan;
+	plan->AssignVehicle(bus);
+	bus->cargo_type = pax;
+	bus->cargo_cap = 3;
+	bus->cur_real_order_index = 0;
+	bus->current_order.MakeLoading(true);
+	bus->last_station_visited = station->index;
+
+	PassengerTicket ticket;
+	ticket.reviewed = true;
+	ticket.rebooking = PassengerRebooking::Bus;
+	ticket.bus_via = to;
+	ticket.alight = to;
+	CHECK(CanBoardPassengerBus(*bus, ticket, pax, false));
+
+	auto &queue = station->goods[pax].CreateData().cargo;
+	auto *packet = CargoPacket::Create(uint16_t{5}, uint16_t{0}, station->index, station->xy, Money{0});
+	packet->passenger_destination = destination;
+	packet->SetPassengerTicket(ticket);
+	queue.Append(packet, destination);
+	const std::array<StationID, 1> next{unplanned};
+	PassengerBoarding boarding(station->index);
+	CHECK(queue.Load(bus->cargo_cap, &bus->cargo, next, station->xy, bus, &boarding) == 3);
+	CHECK(bus->cargo.StoredCount() == 3);
+	CHECK(queue.AvailableCount() == 2);
+	CHECK(queue.ReservedCount() == 0);
+}
+
 TEST_CASE_METHOD(ScheduleGroupFixture, "Passenger tickets - shared plans distinguish repeated stops with capacity only in the rear")
 {
 	const bool timed = GENERATE(false, true);
